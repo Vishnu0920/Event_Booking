@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from app.api import events, users, bookings
 from app.core.database import engine, Base
-from app.models import models  # This ensures models are registered
+from app.models.models import User, Event, Booking  # Import models directly
 
 # This command creates the tables in SQLite if they don't exist
 Base.metadata.create_all(bind=engine)

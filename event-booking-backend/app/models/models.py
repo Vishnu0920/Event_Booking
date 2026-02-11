@@ -1,5 +1,6 @@
 from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, UniqueConstraint, CheckConstraint
 from sqlalchemy.sql import func
+from sqlalchemy.orm import relationship
 from app.core.database import Base
 
 class User(Base):
@@ -27,6 +28,8 @@ class Booking(Base):
     no_of_seats_booked = Column(Integer)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     status = Column(String, default="CONFIRMED") # CONFIRMED or CANCELLED
+
+    event = relationship("Event", lazy="select")
 
     # Requirements: 1-4 seats and unique user-event pair
     __table_args__ = (
