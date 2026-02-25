@@ -291,6 +291,50 @@ Simple health check endpoint to verify the API is running.
 
 ---
 
+## Authentication Endpoints
+
+### Login
+
+**POST** `/login`
+
+Authenticate user with username and password, receive JWT token for subsequent requests.
+
+**Request Body (form-encoded):**
+
+```
+username=john_doe&password=securepassword123
+```
+
+**Parameters:**
+
+- `username` (string, required) - User's username
+- `password` (string, required) - User's password
+
+**Response (200):**
+
+```json
+{
+  "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "token_type": "bearer"
+}
+```
+
+**Errors:**
+
+- `401` - Invalid username or password
+
+**Token Usage:**
+
+Include the token in subsequent requests:
+
+```
+Authorization: Bearer <access_token>
+```
+
+**Token Expiration:** 60 minutes
+
+---
+
 ## User Endpoints
 
 ### Create User (Register)
@@ -312,7 +356,7 @@ Create a new user account.
 **Parameters:**
 
 - `username` (string, required) - Unique username
-- `password` (string, required) - User password (stored as hash)
+- `password` (string, required) - User password (automatically hashed with bcrypt before storage)
 - `is_admin` (boolean, optional) - Admin flag, defaults to false
 
 **Response (200):**
@@ -367,13 +411,15 @@ Retrieve all registered users. Currently unrestricted but should be restricted t
 
 **GET** `/users/me/bookings`
 
-Retrieve bookings for the authenticated user. Authentication will be implemented via JWT tokens.
+Retrieve bookings for the authenticated user. **Requires JWT authentication.**
 
 **Headers:**
 
 ```
 Authorization: Bearer <token>
 ```
+
+**Status:** Endpoint skeleton implemented. Needs integration with `get_current_user()` dependency to fetch actual user bookings.
 
 **Response (200):**
 
@@ -848,17 +894,45 @@ except IntegrityError:
 
 ---
 
+## Completed Features
+
+### ✅ Authentication System (Session: Feb 26, 2026)
+
+**Authentication Module** - Complete JWT-based authentication system
+
+- ✅ Created `/login` endpoint with `OAuth2PasswordRequestForm` 
+- ✅ Implemented JWT token generation with 60-minute expiration
+- ✅ Integrated password hashing using bcrypt (passlib)
+- ✅ Implemented password verification for secure authentication
+- ✅ Created dependency injection function `get_current_user()` for protected routes
+- ✅ OAuth2PasswordBearer scheme configured in OpenAPI/Swagger UI
+- ✅ Proper error handling with 401 Unauthorized for invalid credentials
+- ✅ Token validation with `JWTError` exception handling
+- ✅ User ID extraction from JWT claims
+
+**Files Created:**
+- `app/api/auth.py` - Login endpoint
+- `app/api/deps.py` - Authentication dependencies
+- `app/core/security.py` - Password hashing and JWT token utilities
+
+**Integration:**
+- ✅ User creation now hashes passwords with bcrypt
+- ✅ OAuth2 security scheme configured in main.py
+- ✅ Full API documentation with authentication examples
+
+---
+
 ## Future Implementation Plans
 
-Based on the current README observations and design, the following features are planned:
+Based on the current state of development, the following features are planned:
 
-### 1. **Complete Authentication System** (High Priority)
+### 1. **Authentication Enhancement** (In Progress)
 
-- Implement `/auth/login` or `/token` endpoint
-- Integrate password hashing in user creation
-- Add password verification in login endpoint
-- Move SECRET_KEY to environment variables
-- Implement refresh token mechanism
+- Move SECRET_KEY to environment variables (.env file)
+- Implement refresh token mechanism for improved UX
+- Add token blacklist/logout functionality
+- Implement token revocation on password change
+- Add role-based access control decorators
 
 ### 2. **Role-Based Access Control (RBAC)** (High Priority)
 
@@ -913,23 +987,17 @@ Based on the current README observations and design, the following features are 
 - Integration tests for API endpoints
 - Database transaction tests
 
-### 10. **Database Optimization** (When needed)
+### 12. **Database Optimization** (When needed)
 
 - Add indexes for frequently queried fields (user_id, event_id, status)
 - Consider materialized view for event availability if scale increases
 - Connection pooling configuration
 
-### 11. **Redis Caching**
+### 13. **Redis Caching**
 
 - Cache event listings for improved performance
 - Cache seat availability calculations
 - Session management optimization
-
-### 12. **Password Hashing Integration** (High Priority)
-
-- Integrate hash_password in user creation endpoint
-- Integrate verify_password in authentication endpoint
-- Remove plain text password storage
 
 ---
 
@@ -958,10 +1026,11 @@ The booking endpoint catches `IntegrityError` exceptions and rolls back transact
 
 ### 5. Security Considerations
 
-- Passwords should be hashed before storage (implementation ready, needs integration)
-- JWT secret key should not be hardcoded (currently is - needs `.env` file)
-- Authentication endpoints need implementation
-- Admin operations should be properly protected
+- ✅ Passwords are hashed before storage using bcrypt
+- ✅ JWT authentication system implemented with token generation and validation
+- ⚠️ JWT secret key should be moved to environment variables (currently hardcoded for development)
+- 🔄 Admin operations need role-based access control implementation
+- 🔄 Token refresh mechanism needed for better security
 
 ---
 
@@ -1020,7 +1089,19 @@ pip install -r requirements.txt
 
 ### Issue: Authentication errors (401)
 
-**Solution**: Login endpoint not yet implemented. Manually create a valid JWT token for testing, or wait for authentication endpoint implementation.
+**Solution**: Ensure you have a valid JWT token. Login with credentials at `/login` endpoint:
+
+```bash
+curl -X POST "http://localhost:8000/login" \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  -d "username=user&password=password"
+```
+
+Add the returned token to your request headers:
+
+```
+Authorization: Bearer <your_token>
+```
 
 ---
 
