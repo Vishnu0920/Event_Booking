@@ -1,56 +1,1052 @@
-API Design/Functions
-Create Event- POST/events
-List Events- GET/events
-Get Event Details- GET/events/{event_id}
-Book Event- POST/bookings
-View User Bookings- GET/bookings/{user_id} -->This is temp. The user_id should come from auth token(GET/users/me/bookings)
-Cancel Booking- POST/bookings/{booking_id}/cancel
-Cancel Event- POST/events/{event_id}/cancel-->Clearly define what cancelling event does
-USer Creation(DUring signup/reg)- POST/users
-View Users(Admin)- GET/users
-View User(Admin)- GET/users/{user_id}
+# Event Booking API - Backend Documentation
 
-DB Design
+## Overview
 
-    Users Table
-        id
-        username
-        password_hash
-        created_at
-        is_admin (TRUE/FALSE)
+This is a FastAPI-based event booking system that allows users to create events, browse available events, and make bookings for specific events. The system enforces constraints on seat availability and ensures data integrity through unique booking constraints and validated seat limits (1-4 seats per booking).
 
+## Technology Stack
 
-    Events Table
-        id
-        event_name
-        event_date
-        created_at
-        total_seats
-        status (ACTIVE/CANCELLED)
+- **Framework**: FastAPI (modern, fast web framework with automatic API documentation)
+- **Database**: SQLite (lightweight, file-based database at `app/db/seat_booking.db`)
+- **ORM**: SQLAlchemy (object-relational mapping for database interactions)
+- **Authentication**: JWT (JSON Web Tokens) via python-jose
+- **Password Hashing**: bcrypt via passlib
+- **Server**: Uvicorn (ASGI server for running FastAPI)
+- **Validation**: Pydantic (data validation and serialization)
 
+## Project Structure
 
-    Bookings Table
-        booking_id
-        user_id (FK-->user.id)
-        event_id (FK-->events.id)
-        no_of_seats_booked (can be from 1-4)
-        created_at
-        status (CONFIRMED/CANCELLLED)
-        (user_id, event_id) should be unique so that same user cant have 2 bookings in the same event
+```
+event-booking-backend/
+├── app/
+│   ├── __init__.py
+│   ├── main.py                      # Application entry point
+│   ├── api/
+│   │   ├── __init__.py
+│   │   ├── users.py                 # User management endpoints
+│   │   ├── events.py                # Event management endpoints
+│   │   ├── bookings.py              # Booking management endpoints
+│   │   └── deps.py                  # Authentication dependencies
+│   ├── core/
+│   │   ├── __init__.py
+│   │   ├── database.py              # Database configuration and setup
+│   │   └── security.py              # Security utilities (JWT, password hashing)
+│   ├── models/
+│   │   ├── __init__.py
+│   │   ├── models.py                # SQLAlchemy ORM models
+│   │   └── schemas.py               # Pydantic schemas for request/response validation
+│   ├── db/                          # Database storage directory
+│   └── services/                    # Service layer (for future use)
+├── tests/                           # Test directory
+├── venv/                            # Python virtual environment
+├── requirements.txt                 # Project dependencies
+└── README.md                        # This file
+```
 
-Authorization(Planned for later)
-Event creation restricted to admins
-Booking restricted to authenticated users
-JWT-based role enforcement to be added
+## Setup and Installation
 
-Implementation Journey
+### Prerequisites
 
-    Database Architecture: The Virtual Link
-        The Issue: The Booking table lacks the event_date field, but users need it in their booking confirmation. Adding it directly would cause "stale data" if the event date ever changed.
+- Python 3.8 or higher
+- pip (Python package manager)
 
-        The Fix: We implemented an ORM Relationship. By defining a relationship in SQLAlchemy, we created a virtual bridge between the Booking and Event tables. This allows the API to "reach into" the linked Event and pull the date dynamically without duplicating data.
+### Step 1: Clone the Repository
 
-    Database Design Choice: Why wwe dont store remaining seats separately
-        f you stored a seats_remaining column, you would have to update it every single time a booking is created, cancelled, or modified. If a bug happened and that number got "out of sync" with the actual bookings, your database would be lying to you.
-        By calculating it, we ensure the number is always 100% accurate based on the actual bookings in the system.
-        Only time we'll actually need a separate column is when no of users is too large and querying over so many to calcualte the remaining seats is too slow(but here for our project we can query as it is fast and safer)
+```bash
+git clone <repository-url>
+cd event-booking-backend
+```
+
+### Step 2: Create Virtual Environment
+
+```bash
+# Windows
+python -m venv venv
+venv\Scripts\activate
+
+# macOS/Linux
+python3 -m venv venv
+source venv/bin/activate
+```
+
+### Step 3: Install Dependencies
+
+```bash
+pip install fastapi uvicorn sqlalchemy pydantic python-jose passlib bcrypt email-validator
+```
+
+Or if requirements.txt is set up:
+
+```bash
+pip install -r requirements.txt
+```
+
+**Required Packages:**
+
+- `fastapi>=0.128.0` - Web framework
+- `uvicorn>=0.40.0` - ASGI server
+- `sqlalchemy>=2.0.46` - ORM library
+- `pydantic>=2.0` - Data validation
+- `python-jose>=3.5.0` - JWT token handling
+- `passlib>=1.7.4` - Password hashing
+- `bcrypt>=5.0.0` - Secure password hashing algorithm
+- `email-validator>=2.3.0` - Email validation
+
+### Step 4: Initialize Database
+
+The database tables are automatically created when the application starts. The `main.py` file contains:
+
+```python
+Base.metadata.create_all(bind=engine)
+```
+
+This creates the following tables if they don't exist:
+
+- `users` - User accounts
+- `events` - Event listings
+- `bookings` - User event bookings
+
+### Step 5: Run the Application
+
+```bash
+uvicorn app.main:app --reload
+```
+
+The API will be available at `http://localhost:8000`
+
+**Additional options:**
+
+- `--host 0.0.0.0` - Listen on all network interfaces
+- `--port 8001` - Run on a different port
+- `--reload` - Auto-restart on code changes (development only)
+
+### Step 6: Access API Documentation
+
+Once the server is running, view the interactive API documentation:
+
+- **Swagger UI**: http://localhost:8000/docs
+- **ReDoc**: http://localhost:8000/redoc
+
+## Database Design
+
+### Users Table
+
+Stores user account information.
+
+```sql
+CREATE TABLE users (
+    id INTEGER PRIMARY KEY,
+    username VARCHAR UNIQUE NOT NULL,
+    password_hash VARCHAR NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    is_admin BOOLEAN DEFAULT FALSE
+);
+```
+
+**Fields:**
+
+- `id` - Primary key, auto-generated
+- `username` - Unique username for login
+- `password_hash` - Hashed password (for security)
+- `created_at` - Account creation timestamp
+- `is_admin` - Boolean flag for admin privileges
+
+---
+
+### Events Table
+
+Stores event details and availability information.
+
+```sql
+CREATE TABLE events (
+    id INTEGER PRIMARY KEY,
+    event_name VARCHAR NOT NULL,
+    event_date DATETIME NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    total_seats INTEGER NOT NULL,
+    status VARCHAR DEFAULT 'ACTIVE'
+);
+```
+
+**Fields:**
+
+- `id` - Primary key, auto-generated
+- `event_name` - Name/title of the event
+- `event_date` - Date and time when the event occurs
+- `created_at` - When the event was created
+- `total_seats` - Maximum number of seats available
+- `status` - Event status (`ACTIVE` or `CANCELLED`)
+
+**Design Decision - Calculated Remaining Seats:**
+Rather than maintaining a separate `seats_remaining` column, available seats are calculated dynamically from confirmed bookings. This approach ensures data integrity by:
+
+- Preventing stale/incorrect data if booking records drift from the seats_remaining column
+- Maintaining single source of truth (the bookings themselves)
+- Automatically adjusting when bookings are cancelled
+
+**Performance Note:** For the current project scale, this calculation is fast. If the system scales to handle millions of bookings, a denormalized `seats_remaining` column with proper synchronization could be implemented.
+
+---
+
+### Bookings Table
+
+Stores user bookings for events with constraints.
+
+```sql
+CREATE TABLE bookings (
+    booking_id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    event_id INTEGER NOT NULL,
+    no_of_seats_booked INTEGER NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    status VARCHAR DEFAULT 'CONFIRMED',
+    FOREIGN KEY(user_id) REFERENCES users(id),
+    FOREIGN KEY(event_id) REFERENCES events(id),
+    UNIQUE(user_id, event_id),
+    CHECK(no_of_seats_booked >= 1 AND no_of_seats_booked <= 4)
+);
+```
+
+**Fields:**
+
+- `booking_id` - Primary key, auto-generated
+- `user_id` - Foreign key to users table
+- `event_id` - Foreign key to events table
+- `no_of_seats_booked` - Number of seats booked (1-4)
+- `created_at` - Booking creation timestamp
+- `status` - Booking status (`CONFIRMED` or `CANCELLED`)
+
+**Constraints:**
+
+- **Unique Constraint** `(user_id, event_id)`: Prevents duplicate bookings - a user can only have one active booking per event
+- **Check Constraint** `no_of_seats_booked`: Enforces seat limit of 1-4 seats per booking
+
+**Relationships:**
+
+- `event` - SQLAlchemy relationship to Event model, loaded via ORM relationship. Allows accessing event details (including event_date) directly from booking objects without separate queries.
+
+---
+
+## Database Architecture & Design Decisions
+
+### The Virtual Link: ORM Relationships
+
+**The Problem:** The Bookings table doesn't store the event_date field, but users need the event date in their booking confirmation.
+
+**The Solution:** Instead of duplicating event_date in the bookings table (causing stale data issues if event dates change), we implemented an SQLAlchemy ORM relationship:
+
+```python
+# In models.py
+class Booking(Base):
+    event = relationship("Event", lazy="select")
+```
+
+This creates a "virtual bridge" between Bookings and Events tables. When a booking is retrieved, the API automatically loads the linked Event object, allowing access to `booking.event.event_date` without data duplication.
+
+### Why No Seats Remaining Column
+
+Storing a `seats_remaining` column separately introduces the "data drift" problem:
+
+1. Every booking/cancellation requires updating two places (Bookings table + Events table)
+2. If a bug occurs, the `seats_remaining` value becomes unreliable
+3. The source of truth becomes unclear
+
+**Our Approach:** Calculate remaining seats by:
+
+```
+remaining_seats = total_seats - SUM(booked_seats where status='CONFIRMED')
+```
+
+This ensures:
+
+- Single source of truth (confirmed bookings)
+- Data consistency guaranteed by database integrity
+- Automatic accuracy when bookings are cancelled
+
+For our current scale, this query is fast and safe. Optimization can be added later if needed.
+
+---
+
+## API Routes and Design
+
+### Base URL
+
+```
+http://localhost:8000
+```
+
+### Health Check
+
+**GET** `/health`
+
+Simple health check endpoint to verify the API is running.
+
+**Response (200):**
+
+```json
+{
+  "status": "ok"
+}
+```
+
+---
+
+## User Endpoints
+
+### Create User (Register)
+
+**POST** `/users/`
+
+Create a new user account.
+
+**Request Body:**
+
+```json
+{
+  "username": "john_doe",
+  "password": "securepassword123",
+  "is_admin": false
+}
+```
+
+**Parameters:**
+
+- `username` (string, required) - Unique username
+- `password` (string, required) - User password (stored as hash)
+- `is_admin` (boolean, optional) - Admin flag, defaults to false
+
+**Response (200):**
+
+```json
+{
+  "id": 1,
+  "username": "john_doe",
+  "is_admin": false,
+  "created_at": "2026-02-26T10:30:00"
+}
+```
+
+**Errors:**
+
+- `400` - Username already exists
+
+---
+
+### List All Users
+
+**GET** `/users/`
+
+Retrieve all registered users. Currently unrestricted but should be restricted to admins in the future.
+
+**Response (200):**
+
+```json
+[
+  {
+    "id": 1,
+    "username": "john_doe",
+    "is_admin": false,
+    "created_at": "2026-02-26T10:30:00"
+  },
+  {
+    "id": 2,
+    "username": "admin_user",
+    "is_admin": true,
+    "created_at": "2026-02-25T15:20:00"
+  }
+]
+```
+
+**Errors:**
+
+- `404` - No users found
+
+---
+
+### View Current User's Bookings
+
+**GET** `/users/me/bookings`
+
+Retrieve bookings for the authenticated user. Authentication will be implemented via JWT tokens.
+
+**Headers:**
+
+```
+Authorization: Bearer <token>
+```
+
+**Response (200):**
+
+```json
+{
+  "User": "Current User",
+  "Bookings": []
+}
+```
+
+**Status:** Currently a placeholder endpoint - full implementation pending authentication system completion.
+
+---
+
+### View Specific User
+
+**GET** `/users/{user_id}`
+
+Retrieve details of a specific user by ID. Should be restricted to admins.
+
+**Path Parameters:**
+
+- `user_id` (integer, required) - User ID
+
+**Response (200):**
+
+```json
+{
+  "user_id": 1
+}
+```
+
+**Status:** Currently a placeholder endpoint.
+
+---
+
+## Event Endpoints
+
+### Create Event
+
+**POST** `/events/`
+
+Create a new event. Should be restricted to admin users.
+
+**Request Body:**
+
+```json
+{
+  "event_name": "Annual Conference 2026",
+  "event_date": "2026-05-15T14:00:00",
+  "total_seats": 100
+}
+```
+
+**Parameters:**
+
+- `event_name` (string, required) - Name of the event
+- `event_date` (datetime, required) - Date and time of the event
+- `total_seats` (integer, required) - Total available seats (must be > 0)
+
+**Response (201):**
+
+```json
+{
+  "id": 1,
+  "event_name": "Annual Conference 2026",
+  "event_date": "2026-05-15T14:00:00",
+  "total_seats": 100,
+  "status": "ACTIVE",
+  "created_at": "2026-02-26T10:30:00"
+}
+```
+
+**Errors:**
+
+- `422` - Validation error (e.g., negative seats, missing fields)
+
+---
+
+### List All Events
+
+**GET** `/events/`
+
+Retrieve all active and cancelled events.
+
+**Response (200):**
+
+```json
+[
+  {
+    "id": 1,
+    "event_name": "Annual Conference 2026",
+    "event_date": "2026-05-15T14:00:00",
+    "total_seats": 100,
+    "status": "ACTIVE",
+    "created_at": "2026-02-26T10:30:00"
+  }
+]
+```
+
+---
+
+### Get Event Details
+
+**GET** `/events/{event_id}`
+
+Retrieve details for a specific event.
+
+**Path Parameters:**
+
+- `event_id` (integer, required) - Event ID
+
+**Response (200):**
+
+```json
+{
+  "id": 1,
+  "event_name": "Annual Conference 2026",
+  "event_date": "2026-05-15T14:00:00",
+  "total_seats": 100,
+  "status": "ACTIVE",
+  "created_at": "2026-02-26T10:30:00"
+}
+```
+
+**Errors:**
+
+- `404` - Event not found
+
+---
+
+### Get Event Availability
+
+**GET** `/events/{event_id}/availability`
+
+Check current seat availability for an event.
+
+**Path Parameters:**
+
+- `event_id` (integer, required) - Event ID
+
+**Response (200):**
+
+```json
+{
+  "event_id": 1,
+  "event_name": "Annual Conference 2026",
+  "total_seats": 100,
+  "booked_seats": 45,
+  "available_seats": 55
+}
+```
+
+**Calculation:**
+
+- `booked_seats` - Sum of all confirmed bookings for the event
+- `available_seats` - Total seats minus booked seats (never shows negative)
+
+**Errors:**
+
+- `404` - Event not found
+
+---
+
+### Cancel Event
+
+**POST** `/events/{event_id}/cancel`
+
+Cancel an entire event and its associated bookings.
+
+**Path Parameters:**
+
+- `event_id` (integer, required) - Event ID
+
+**Response (200):**
+
+```json
+{
+  "message": "Event 1 has been cancelled"
+}
+```
+
+**Status:** Placeholder endpoint - implementation needed to define:
+
+- Should associated bookings be automatically cancelled or refunded?
+- Should users be notified of cancellation?
+- What happens to pending bookings?
+
+---
+
+## Booking Endpoints
+
+### Book Event
+
+**POST** `/bookings/`
+
+Create a new booking for an event. Requires authentication.
+
+**Headers:**
+
+```
+Authorization: Bearer <token>
+```
+
+**Request Body:**
+
+```json
+{
+  "event_id": 1,
+  "no_of_seats_booked": 2
+}
+```
+
+**Parameters:**
+
+- `event_id` (integer, required) - Event to book
+- `no_of_seats_booked` (integer, required) - Number of seats (1-4)
+
+**Response (201):**
+
+```json
+{
+  "booking_id": 1,
+  "user_id": 5,
+  "event_id": 1,
+  "no_of_seats_booked": 2,
+  "status": "CONFIRMED",
+  "created_at": "2026-02-26T10:35:00",
+  "event": {
+    "id": 1,
+    "event_name": "Annual Conference 2026",
+    "event_date": "2026-05-15T14:00:00",
+    "total_seats": 100,
+    "status": "ACTIVE",
+    "created_at": "2026-02-26T10:30:00"
+  }
+}
+```
+
+**Validation & Constraints:**
+
+1. Event must exist and be ACTIVE
+2. Sufficient seats must be available
+3. User cannot have multiple bookings for the same event (unique constraint)
+4. Seats must be between 1-4 (check constraint)
+
+**Errors:**
+
+- `401` - Unauthorized (invalid/missing token)
+- `400` - Event not found, event cancelled, insufficient seats, or duplicate booking
+- `400` - Booking conflict (integrity constraint violation)
+- `500` - Internal server error
+
+**Implementation Notes:**
+
+- Uses `get_current_user` dependency to extract user ID from JWT token
+- Validates seat availability before creating booking
+- Catches `IntegrityError` to handle race conditions and constraint violations
+- Transaction is rolled back on error to maintain database integrity
+
+---
+
+### View User Bookings
+
+**GET** `/bookings/{user_id}`
+
+Retrieve all bookings for a specific user.
+
+**Path Parameters:**
+
+- `user_id` (integer, required) - User ID
+
+**Response (200):**
+
+```json
+[
+  {
+    "booking_id": 1,
+    "user_id": 5,
+    "event_id": 1,
+    "no_of_seats_booked": 2,
+    "status": "CONFIRMED",
+    "created_at": "2026-02-26T10:35:00",
+    "event": {
+      "id": 1,
+      "event_name": "Annual Conference 2026",
+      "event_date": "2026-05-15T14:00:00",
+      "total_seats": 100,
+      "status": "ACTIVE",
+      "created_at": "2026-02-26T10:30:00"
+    }
+  }
+]
+```
+
+**Errors:**
+
+- `404` - No bookings found for user
+
+**Future Enhancement:**
+Should be replaced with `GET /users/me/bookings` to use authenticated user context instead of requiring user_id parameter.
+
+---
+
+### List All Bookings
+
+**GET** `/bookings/`
+
+Retrieve all bookings in the system. Should be restricted to admins.
+
+**Response (200):**
+
+```json
+[
+    {
+        "booking_id": 1,
+        "user_id": 5,
+        "event_id": 1,
+        "no_of_seats_booked": 2,
+        "status": "CONFIRMED",
+        "created_at": "2026-02-26T10:35:00",
+        "event": { ... }
+    }
+]
+```
+
+**Errors:**
+
+- `404` - No bookings found
+
+---
+
+### Cancel Booking
+
+**PATCH** `/bookings/{booking_id}/cancel`
+
+Cancel an existing booking.
+
+**Path Parameters:**
+
+- `booking_id` (integer, required) - Booking ID to cancel
+
+**Response (200):**
+
+```json
+{
+  "message": "Booking 1 has been cancelled successfully!"
+}
+```
+
+**Validation:**
+
+1. Booking must exist
+2. Booking must not already be cancelled
+
+**Errors:**
+
+- `404` - Booking not found
+- `400` - Booking already cancelled
+- `500` - Internal server error
+
+**Side Effects:**
+
+- Status is changed from CONFIRMED to CANCELLED
+- Seats become available for other users to book
+- Calculated seat availability automatically updates
+
+---
+
+## Authentication & Authorization
+
+### Current State
+
+- **JWT Token Infrastructure**: Token parsing and validation functions are implemented (`create_access_token`, `verify_password`, `hash_password`)
+- **OAuth2 Password Flow**: OAuth2PasswordBearer is configured in `deps.py`
+- **Current User Dependency**: `get_current_user` dependency extracts user ID from JWT token
+
+### Implemented Security Features
+
+1. **Password Hashing**: Passwords are hashed using bcrypt via passlib (utilities ready in `security.py`)
+2. **JWT Support**: Token creation and validation functions implemented
+3. **Token Configuration**:
+   - Algorithm: HS256
+   - Secret Key: `"mysecretkey"` (currently hardcoded - should be moved to environment variables)
+   - Expiration: 60 minutes
+
+### What's Missing
+
+The following authorization features need to be implemented:
+
+1. **User Authentication Endpoint** - `/auth/login` or `/token` endpoint to issue JWT tokens to authenticated users
+2. **Password Hashing Integration** - Integrate `hash_password` when creating users, and `verify_password` during login
+3. **Admin Role Enforcement** - Restrict endpoints to admin users:
+   - `POST /events/` - Event creation
+   - `GET /users/` - List all users
+   - `POST /events/{event_id}/cancel` - Event cancellation
+   - `GET /bookings/` - List all bookings
+4. **Authenticated User Context** - Replace {user_id} parameters with authenticated user extraction
+5. **Environment Variables** - Move SECRET_KEY and other configuration to `.env` file
+
+### Token Usage Example
+
+Once a login endpoint is implemented, users will:
+
+1. **Obtain Token**:
+
+```bash
+POST /token
+{
+    "username": "john_doe",
+    "password": "securepassword123"
+}
+# Response: {"access_token": "eyJ0eXAiOiJKV1QiLCJhbGc...", "token_type": "Bearer"}
+```
+
+2. **Use Token for Protected Endpoints**:
+
+```bash
+GET /bookings/
+Headers: {
+    "Authorization": "Bearer eyJ0eXAiOiJKV1QiLCJhbGc..."
+}
+```
+
+---
+
+## Implementation Architecture Notes
+
+### Dependency Injection Pattern
+
+FastAPI uses dependency injection for:
+
+- **Database Session**: `get_db()` - Provides a fresh database session for each request
+- **Authentication**: `get_current_user()` - Extracts and validates JWT token to get user ID
+- **Request Scoping**: Each request gets its own database session that's properly closed after response
+
+Example from bookings endpoint:
+
+```python
+@router.post("/", response_model=schemas.BookingResponse)
+def book_event(
+    booking_in: schemas.BookingCreate,
+    db: Session = Depends(get_db),  # Injected database session
+    current_user_id: int = Depends(get_current_user)  # Injected authenticated user
+):
+    # Use db and current_user_id here
+```
+
+### Data Validation with Pydantic
+
+Request data is automatically validated:
+
+- Type checking
+- Range validation (e.g., seats must be 1-4)
+- Required field enforcement
+- Status code 422 returned for validation errors
+
+### Database Transaction Management
+
+Bookings endpoint demonstrates proper transaction handling:
+
+```python
+try:
+    db.add(new_booking)
+    db.commit()  # Persist to database
+    db.refresh(new_booking)  # Get auto-generated fields
+    return new_booking
+except IntegrityError:
+    db.rollback()  # Revert on constraint violation
+    raise HTTPException(...)
+```
+
+---
+
+## Future Implementation Plans
+
+Based on the current README observations and design, the following features are planned:
+
+### 1. **Complete Authentication System** (High Priority)
+
+- Implement `/auth/login` or `/token` endpoint
+- Integrate password hashing in user creation
+- Add password verification in login endpoint
+- Move SECRET_KEY to environment variables
+- Implement refresh token mechanism
+
+### 2. **Role-Based Access Control (RBAC)** (High Priority)
+
+- Restrict event creation to admin users only
+- Restrict user listing to admin users only
+- Restrict event cancellation to event creators or admins
+- Restrict booking list access to admins
+
+### 3. **Event Cancellation Logic** (Medium Priority)
+
+- Define cancellation behavior for cascading bookings
+- Decide: auto-cancel all bookings or keep history?
+- Implement refund/notification system if applicable
+- Add cancellation reason/notes field
+
+### 4. **User Profile & Booking History**
+
+- Implement `GET /users/me/bookings` with authentication
+- Implement `GET /users/{user_id}` with full user details
+- Add user profile update endpoint
+- Add booking history with search/filter capabilities
+
+### 5. **Advanced Booking Features**
+
+- Booking modifications (change seat quantity)
+- Seat selection preferences
+- Waitlist functionality for fully booked events
+- Payment integration placeholder
+
+### 6. **API Enhancements**
+
+- Pagination for list endpoints (events, bookings, users)
+- Filtering and sorting capabilities
+- Search functionality for events
+- Rate limiting
+
+### 7. **Error Handling & Validation**
+
+- Custom exception classes
+- Standardized error response format
+- Input sanitization
+
+### 8. **Logging & Monitoring**
+
+- Request/response logging
+- Error logging with context
+- Performance monitoring
+
+### 9. **Testing**
+
+- Unit tests for models and schemas
+- Integration tests for API endpoints
+- Database transaction tests
+
+### 10. **Database Optimization** (When needed)
+
+- Add indexes for frequently queried fields (user_id, event_id, status)
+- Consider materialized view for event availability if scale increases
+- Connection pooling configuration
+
+### 11. **Redis Caching**
+
+- Cache event listings for improved performance
+- Cache seat availability calculations
+- Session management optimization
+
+### 12. **Password Hashing Integration** (High Priority)
+
+- Integrate hash_password in user creation endpoint
+- Integrate verify_password in authentication endpoint
+- Remove plain text password storage
+
+---
+
+## Observations & Design Decisions
+
+### 1. ORM Relationships vs. Duplicated Data
+
+The Booking model includes an `event` relationship attribute that's automatically loaded when a booking is retrieved. This allows accessing `booking.event.event_date` without storing the date twice, ensuring data consistency.
+
+### 2. Calculated vs. Stored Availability
+
+Seat availability is calculated from confirmed bookings rather than stored in a separate column. This approach maintains a single source of truth and prevents data drift if bugs cause bookings and seats_remaining to become out of sync.
+
+### 3. Constraint-Based Validation
+
+The Bookings table enforces business logic through database constraints:
+
+- **UniqueConstraint** on (user_id, event_id) prevents duplicate bookings
+- **CheckConstraint** on no_of_seats_booked ensures 1-4 seat limit
+
+This ensures data integrity at the database level, not just the application level.
+
+### 4. Transaction Safety
+
+The booking endpoint catches `IntegrityError` exceptions and rolls back transactions to maintain consistency, especially important in race conditions where multiple users might book the last available seats simultaneously.
+
+### 5. Security Considerations
+
+- Passwords should be hashed before storage (implementation ready, needs integration)
+- JWT secret key should not be hardcoded (currently is - needs `.env` file)
+- Authentication endpoints need implementation
+- Admin operations should be properly protected
+
+---
+
+## Common Operations
+
+### Starting the Development Server
+
+```bash
+# Activate virtual environment
+venv\Scripts\activate  # Windows
+source venv/bin/activate  # macOS/Linux
+
+# Install dependencies
+pip install fastapi uvicorn sqlalchemy pydantic python-jose passlib bcrypt email-validator
+
+# Run server
+uvicorn app.main:app --reload
+```
+
+### Database Reset
+
+To reset the database and start fresh:
+
+```bash
+# Delete the database file
+rm app/db/seat_booking.db
+
+# Restart the server - database will be recreated
+uvicorn app.main:app --reload
+```
+
+### Interactive API Testing
+
+Once the server is running:
+
+- Visit `http://localhost:8000/docs` for Swagger UI (interactive docs)
+- Try endpoints directly in the browser
+- See request/response examples and status codes
+
+---
+
+## Troubleshooting
+
+### Issue: "Could not import module"
+
+**Solution**: Ensure virtual environment is activated and dependencies are installed.
+
+```bash
+venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+### Issue: Database locked error
+
+**Solution**: Close any other instances using the database and ensure proper session cleanup.
+
+### Issue: Authentication errors (401)
+
+**Solution**: Login endpoint not yet implemented. Manually create a valid JWT token for testing, or wait for authentication endpoint implementation.
+
+---
+
+## Contributing Guidelines
+
+When adding new features:
+
+1. Follow the existing structure (models → schemas → API routes)
+2. Use Pydantic schemas for request/response validation
+3. Use SQLAlchemy models for database interactions
+4. Implement proper error handling with HTTPException
+5. Add docstrings explaining endpoint purpose and requirements
+6. Test with the interactive API docs at `/docs`
+
+---
+
+## License
+
+[Specify your license here]
+
+---
+
+## Contact & Support
+
+For issues or questions:
+
+- Check the API documentation at `http://localhost:8000/docs`
+- Review the observations section above for design rationale
+- Refer to the future plans section for upcoming features

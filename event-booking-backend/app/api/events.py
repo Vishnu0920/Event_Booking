@@ -34,7 +34,7 @@ def get_event(event_id: int, db: Session=Depends(get_db)):
     
     return event
     
-@router.get("{event_id}/availability")
+@router.get("/{event_id}/availability")
 def get_event_availability(event_id: int, db: Session=Depends(get_db)):
     #Fetch the event to see if it exists
     event=db.query(models.Event).filter(models.Event.id==event_id).first()

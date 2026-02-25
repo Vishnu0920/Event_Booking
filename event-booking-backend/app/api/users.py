@@ -4,6 +4,8 @@ from app.core.database import get_db
 from typing import List
 from app.models import models, schemas
 from app.models.schemas import UserCreate, UserResponse
+from app.core import security
+
 
 router=APIRouter(prefix="/users", tags=["Users"])
 
@@ -14,11 +16,12 @@ def create_user(user_in: UserCreate, db: Session=Depends(get_db)):
     if existing_user:
         raise HTTPException(status_code=400, detail="Username already exists!!")
     
-    # TODO: Add password hashing later
-    # For now, store the password as-is
+    
+    hashed_pwd = security.hash_password(user_in.password)
+
     new_user=models.User(
         username=user_in.username,
-        password_hash=user_in.password,
+        password_hash=hashed_pwd,
         is_admin=user_in.is_admin
     )
     db.add(new_user)
@@ -33,6 +36,10 @@ def create_user(user_in: UserCreate, db: Session=Depends(get_db)):
 @router.get("/", response_model=List[UserResponse])
 def view_all_users(db: Session=Depends(get_db)):
     users=db.query(models.User).all()
+
+    if not users:
+        raise HTTPException(status_code=404, detail=f"No users found!")
+    
     return users
     
 

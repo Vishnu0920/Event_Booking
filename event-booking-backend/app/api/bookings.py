@@ -3,14 +3,21 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
 from app.core.database import get_db
 from app.models import models, schemas
+from typing import List
 # 2. Database Write with Specific Exception Catching
 from sqlalchemy.exc import IntegrityError
+
+#Import the dependency fucntion 
+from app.api.deps import get_current_user
 
 
 router=APIRouter(prefix="/bookings", tags=["Bookings"])
 
 @router.post("/", response_model=schemas.BookingResponse)
-def book_event(booking_in: schemas.BookingCreate, db: Session=Depends(get_db)):
+def book_event(booking_in: schemas.BookingCreate, 
+               db: Session=Depends(get_db), 
+               current_user_id: int=Depends(get_current_user)):
+   
     #Fetch event to see if it exists
     event=db.query(models.Event).filter(models.Event.id==booking_in.event_id).first()
     if not event:
@@ -34,7 +41,8 @@ def book_event(booking_in: schemas.BookingCreate, db: Session=Depends(get_db)):
         )
     
     #Check if user has already booked this event
-    current_user_id=1 #TODO: Get this from auth token later
+    #current_user_id=1 #TODO: Get this from auth token later
+    
     existing_booking = db.query(models.Booking).filter(
     models.Booking.user_id == current_user_id,
     models.Booking.event_id == booking_in.event_id,
@@ -66,11 +74,52 @@ def book_event(booking_in: schemas.BookingCreate, db: Session=Depends(get_db)):
     
         
 
-@router.get("/{user_id}")
-def view_user_bookings(user_id: int):
-    return {"user_id": user_id, "Bookings": []}
+@router.get("/me", response_model=List[schemas.BookingResponse])
+def view_my_bookings(user_id: int=Depends(get_current_user), db: Session=Depends(get_db)):
+    bookings=db.query(models.Booking).filter(models.Booking.user_id==user_id).all()
+    if not bookings:
+        raise HTTPException(status_code=404, detail=f"No booking found for this user!")
+    
+    return bookings
+    
 
-@router.post("/{booking_id}/cancel")
-def cancel_booking(booking_id: int):
-    return {"message": f"Booking {booking_id} cancelled"}
+@router.patch("/{booking_id}/cancel")
+def cancel_booking(booking_id: int, db: Session=Depends(get_db)):
+    
+    #Fetch the booking
+    booking=db.query(models.Booking).filter(models.Booking.booking_id==booking_id).first()
 
+    #Check if it exists
+    if not booking:
+        raise HTTPException(status_code=404, detail=f"Booking doesn't exist!")
+    
+    #Check if its already cancelled
+    if booking.status=="CANCELLED":
+        raise HTTPException(status_code=400, detail=f"Booking is already cancelled!")
+    
+    #Update status to CANCELLED
+    booking.status="CANCELLED"
+
+    try:
+        db.commit()
+        db.refresh(booking)
+        return {"message": f"Booking {booking_id} has been cancelled successfully!"}
+    
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Internal server error")
+
+
+@router.get("/", response_model=List[schemas.BookingResponse])
+def list_bookings(db: Session=Depends(get_db)):
+    bookings=db.query(models.Booking).all()
+
+    if not bookings:
+        raise HTTPException(status_code=404, detail=f"No bookings found!")
+    return bookings
+
+
+
+    
+            
+            
