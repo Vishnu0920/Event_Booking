@@ -407,11 +407,11 @@ Retrieve all registered users. Currently unrestricted but should be restricted t
 
 ---
 
-### View Current User's Bookings
+### View Current User Details
 
-**GET** `/users/me/bookings`
+**GET** `/user/me`
 
-Retrieve bookings for the authenticated user. **Requires JWT authentication.**
+Retrieve details of the authenticated user, including their bookings. **Requires JWT authentication.**
 
 **Headers:**
 
@@ -419,40 +419,39 @@ Retrieve bookings for the authenticated user. **Requires JWT authentication.**
 Authorization: Bearer <token>
 ```
 
-**Status:** Endpoint skeleton implemented. Needs integration with `get_current_user()` dependency to fetch actual user bookings.
-
 **Response (200):**
 
 ```json
 {
-  "User": "Current User",
-  "Bookings": []
+  "id": 1,
+  "username": "john_doe",
+  "is_admin": false,
+  "created_at": "2026-02-26T10:30:00",
+  "bookings": [
+    {
+      "booking_id": 1,
+      "user_id": 1,
+      "event_id": 1,
+      "no_of_seats_booked": 2,
+      "status": "CONFIRMED",
+      "created_at": "2026-02-26T11:00:00",
+      "event": {
+        "id": 1,
+        "event_name": "Annual Conference 2026",
+        "event_date": "2026-05-15T14:00:00",
+        "total_seats": 100,
+        "status": "ACTIVE",
+        "created_at": "2026-02-26T10:00:00"
+      }
+    }
+  ]
 }
 ```
 
-**Status:** Currently a placeholder endpoint - full implementation pending authentication system completion.
+**Errors:**
 
----
-
-### View Specific User
-
-**GET** `/users/{user_id}`
-
-Retrieve details of a specific user by ID. Should be restricted to admins.
-
-**Path Parameters:**
-
-- `user_id` (integer, required) - User ID
-
-**Response (200):**
-
-```json
-{
-  "user_id": 1
-}
-```
-
-**Status:** Currently a placeholder endpoint.
+- `401` - Unauthorized (invalid or missing JWT token)
+- `404` - User not found
 
 ---
 
@@ -588,25 +587,114 @@ Check current seat availability for an event.
 
 **POST** `/events/{event_id}/cancel`
 
-Cancel an entire event and its associated bookings.
+Cancel an entire event and automatically cancel all associated confirmed bookings.
+
+**⚠️ ADMIN-ONLY ENDPOINT** - Requires valid JWT token with admin privileges (`is_admin=True`)
 
 **Path Parameters:**
 
 - `event_id` (integer, required) - Event ID
 
+**Headers:**
+
+```
+Authorization: Bearer <admin_jwt_token>
+```
+
 **Response (200):**
 
 ```json
 {
-  "message": "Event 1 has been cancelled"
+  "message": "Event 1 has been cancelled successfully!",
+  "event_id": 1,
+  "bookings_cancelled": 5,
+  "cancelled_by": "admin_username"
 }
 ```
 
-**Status:** Placeholder endpoint - implementation needed to define:
+**Response Fields:**
 
-- Should associated bookings be automatically cancelled or refunded?
-- Should users be notified of cancellation?
-- What happens to pending bookings?
+- `message` - Confirmation message
+- `event_id` - ID of the cancelled event
+- `bookings_cancelled` - Number of confirmed bookings that were cancelled with this event
+- `cancelled_by` - Username of the admin who performed the cancellation (audit trail)
+
+**How It Works:**
+
+1. **Authentication Check:** Validates JWT token in Authorization header
+   - Returns `401 Unauthorized` if token is missing or invalid
+2. **Admin Verification:** Checks if the authenticated user has `is_admin=True`
+   - Returns `403 Forbidden` if user is authenticated but not an admin
+   - Error message: "You do not have administrative privileges to perform this action."
+3. **Event Existence Check:** Verifies the event exists in the database
+   - Returns `404` if event not found
+4. **Cancellation Status Check:** Confirms event is not already cancelled
+   - Returns `400` if event is already in CANCELLED status
+5. **Event Cancellation:** Updates the event status from "ACTIVE" to "CANCELLED"
+6. **Cascade Cancellation:** Automatically marks all confirmed bookings as "CANCELLED"
+   - Only confirmed bookings are affected
+   - Already-cancelled bookings are left unchanged
+7. **Atomic Transaction:** All changes are committed together
+   - Either all succeed or all rollback if an error occurs
+8. **Audit Logging:** Includes admin username in response for accountability
+
+**Errors:**
+
+- `401` - Authorization header missing or JWT token invalid/expired
+- `403` - User is authenticated but does not have admin privileges
+- `404` - Event does not exist
+- `400` - Event is already cancelled
+- `500` - Internal server error during transaction
+
+**Example Request:**
+
+```bash
+curl -X POST "http://localhost:8000/events/1/cancel" \
+  -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+```
+
+**Example Response:**
+
+```json
+{
+  "message": "Event 1 has been cancelled successfully!",
+  "event_id": 1,
+  "bookings_cancelled": 3,
+  "cancelled_by": "admin_user"
+}
+```
+
+**Example Flow:**
+
+```
+Initial State:
+- Event 1: Status = "ACTIVE"
+- Booking 1: Status = "CONFIRMED"
+- Booking 2: Status = "CONFIRMED"
+- Booking 3: Status = "CANCELLED" (already cancelled)
+
+After POST /events/1/cancel (by admin):
+- Event 1: Status = "CANCELLED"
+- Booking 1: Status = "CANCELLED"
+- Booking 2: Status = "CANCELLED"
+- Booking 3: Status = "CANCELLED" (no change)
+
+Response: {
+  "message": "Event 1 has been cancelled successfully!",
+  "event_id": 1,
+  "bookings_cancelled": 2,
+  "cancelled_by": "admin_user"
+}
+```
+
+**Future Enhancements:**
+
+- [x] Implement cascading cancellation of associated bookings
+- [x] Add admin authorization checks (JWT + role verification)
+- [ ] Add user notification system to notify affected users of cancellation
+- [ ] Track cancellation reason in database
+- [ ] Implement refund/credit mechanism if needed
+- [ ] Send cancellation emails to affected users
 
 ---
 
@@ -756,36 +844,107 @@ Retrieve all bookings in the system. Should be restricted to admins.
 
 **PATCH** `/bookings/{booking_id}/cancel`
 
-Cancel an existing booking.
+Cancel an existing booking. **Owner-Scoped or Admin-Only Endpoint**.
+
+**⚠️ Authorization:** Only the booking owner or an admin user can cancel a booking.
 
 **Path Parameters:**
 
 - `booking_id` (integer, required) - Booking ID to cancel
 
+**Headers:**
+
+```
+Authorization: Bearer <jwt_token>
+```
+
 **Response (200):**
 
 ```json
 {
-  "message": "Booking 1 has been cancelled successfully!"
+  "message": "Booking 1 has been cancelled successfully.",
+  "booking_id": 1,
+  "cancelled_by": "owner"
 }
+```
+
+**Response Fields:**
+
+- `message` - Confirmation message
+- `booking_id` - The cancelled booking's ID
+- `cancelled_by` - Who cancelled it: `"owner"` (user who made booking) or `"admin"` (admin user)
+
+**Authorization Logic:**
+
+```
+IF user_id == booking.user_id (User is booking owner):
+    ✅ ALLOW cancellation
+ELSE IF user.is_admin == True (User is admin):
+    ✅ ALLOW cancellation
+ELSE:
+    ❌ DENY with 403 Forbidden
 ```
 
 **Validation:**
 
-1. Booking must exist
-2. Booking must not already be cancelled
+1. User must be authenticated (valid JWT token)
+2. User must be either:
+   - The booking owner (user_id matches booking.user_id), OR
+   - An admin user (is_admin=True)
+3. Booking must exist
+4. Booking must not already be cancelled
 
 **Errors:**
 
+- `401` - No JWT token or invalid/expired token
+- `403` - User is authenticated but not authorized to cancel this booking
 - `404` - Booking not found
 - `400` - Booking already cancelled
 - `500` - Internal server error
+
+**Example Request - Owner Cancels Own Booking:**
+
+```bash
+curl -X PATCH "http://localhost:8000/bookings/1/cancel" \
+  -H "Authorization: Bearer <user_jwt_token>"
+```
+
+**Example Response (Owner):**
+```json
+{
+  "message": "Booking 1 has been cancelled successfully.",
+  "booking_id": 1,
+  "cancelled_by": "owner"
+}
+```
+
+**Example Request - Admin Cancels Someone Else's Booking:**
+
+```bash
+curl -X PATCH "http://localhost:8000/bookings/5/cancel" \
+  -H "Authorization: Bearer <admin_jwt_token>"
+```
+
+**Example Response (Admin):**
+```json
+{
+  "message": "Booking 5 has been cancelled successfully.",
+  "booking_id": 5,
+  "cancelled_by": "admin"
+}
+```
 
 **Side Effects:**
 
 - Status is changed from CONFIRMED to CANCELLED
 - Seats become available for other users to book
 - Calculated seat availability automatically updates
+
+**Security Considerations:**
+
+- Users cannot cancel other users' bookings (401 if they try)
+- Admins can cancel any booking (for support/dispute resolution)
+- Cancelled_by field provides audit trail of who performed the action
 
 ---
 
@@ -795,7 +954,8 @@ Cancel an existing booking.
 
 - **JWT Token Infrastructure**: Token parsing and validation functions are implemented (`create_access_token`, `verify_password`, `hash_password`)
 - **OAuth2 Password Flow**: OAuth2PasswordBearer is configured in `deps.py`
-- **Current User Dependency**: `get_current_user` dependency extracts user ID from JWT token
+- **Current User Dependency**: `get_current_user` dependency extracts user ID from JWT token and converts it to integer
+- **Admin Verification**: `get_current_admin` dependency verifies admin status
 
 ### Implemented Security Features
 
@@ -805,6 +965,10 @@ Cancel an existing booking.
    - Algorithm: HS256
    - Secret Key: `"mysecretkey"` (currently hardcoded - should be moved to environment variables)
    - Expiration: 60 minutes
+4. **Type-Safe User ID Handling**: JWT user_id converted from string to integer for database queries
+5. **Admin Authorization**: `get_current_admin` dependency for admin-only endpoints
+6. **Booking Authorization**: Owner or admin can cancel bookings
+7. **Event Cancellation**: Admin-only endpoint with cascade cancellation
 
 ### What's Missing
 
@@ -900,7 +1064,7 @@ except IntegrityError:
 
 **Authentication Module** - Complete JWT-based authentication system
 
-- ✅ Created `/login` endpoint with `OAuth2PasswordRequestForm` 
+- ✅ Created `/login` endpoint with `OAuth2PasswordRequestForm`
 - ✅ Implemented JWT token generation with 60-minute expiration
 - ✅ Integrated password hashing using bcrypt (passlib)
 - ✅ Implemented password verification for secure authentication
@@ -911,11 +1075,13 @@ except IntegrityError:
 - ✅ User ID extraction from JWT claims
 
 **Files Created:**
+
 - `app/api/auth.py` - Login endpoint
 - `app/api/deps.py` - Authentication dependencies
 - `app/core/security.py` - Password hashing and JWT token utilities
 
 **Integration:**
+
 - ✅ User creation now hashes passwords with bcrypt
 - ✅ OAuth2 security scheme configured in main.py
 - ✅ Full API documentation with authentication examples

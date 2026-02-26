@@ -83,31 +83,61 @@ def view_my_bookings(user_id: int=Depends(get_current_user), db: Session=Depends
     return bookings
     
 
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+from app.models import models
+from app.core.database import get_db
+from app.api.deps import get_current_user
+
 @router.patch("/{booking_id}/cancel")
-def cancel_booking(booking_id: int, db: Session=Depends(get_db)):
+def cancel_booking(
+    booking_id: int, 
+    db: Session = Depends(get_db),
+    current_user_id: int = Depends(get_current_user) # 1. Get logged-in user's ID (NOW an integer)
+):
+    # 2. Fetch the booking from the database
+    booking = db.query(models.Booking).filter(models.Booking.booking_id == booking_id).first()
     
-    #Fetch the booking
-    booking=db.query(models.Booking).filter(models.Booking.booking_id==booking_id).first()
-
-    #Check if it exists
     if not booking:
-        raise HTTPException(status_code=404, detail=f"Booking doesn't exist!")
-    
-    #Check if its already cancelled
-    if booking.status=="CANCELLED":
-        raise HTTPException(status_code=400, detail=f"Booking is already cancelled!")
-    
-    #Update status to CANCELLED
-    booking.status="CANCELLED"
+        raise HTTPException(status_code=404, detail="Booking not found")
 
+    # 3. Fetch the logged-in user's full details (to check if they are an admin)
+    current_user = db.query(models.User).filter(models.User.id == current_user_id).first()
+    
+    # 3a. CRITICAL: Check if current_user exists in database
+    if not current_user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User not found. Token may be invalid."
+        )
+
+    # 4. THE AUTHORIZATION CHECK: Owner OR Admin?
+    # If the user is NOT the owner AND the user is NOT an admin -> Block them
+    # NOTE: current_user_id is NOW guaranteed to be an integer, matching booking.user_id type
+    if booking.user_id != current_user_id and not current_user.is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, 
+            detail="You are not authorized to cancel this booking. Only the booking owner or an admin can cancel it."
+        )
+
+    # 5. Check if it's already cancelled
+    if booking.status == "CANCELLED":
+        raise HTTPException(status_code=400, detail="Booking is already cancelled.")
+
+    # 6. Execute the cancellation
     try:
+        booking.status = "CANCELLED"
         db.commit()
         db.refresh(booking)
-        return {"message": f"Booking {booking_id} has been cancelled successfully!"}
-    
+        
+        return {
+            "message": f"Booking {booking_id} has been cancelled successfully.",
+            "booking_id": booking_id,
+            "cancelled_by": "admin" if current_user.is_admin and booking.user_id != current_user_id else "owner"
+        }
     except Exception as e:
         db.rollback()
-        raise HTTPException(status_code=500, detail=f"Internal server error")
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.get("/", response_model=List[schemas.BookingResponse])

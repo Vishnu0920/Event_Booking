@@ -1,6 +1,6 @@
 from pydantic import  BaseModel, Field
 from datetime import datetime
-from typing import Optional
+from typing import Optional, List
 
 #USER SCHEMAS
 class UserCreate(BaseModel):
@@ -13,7 +13,6 @@ class UserResponse(BaseModel):
     username: str
     is_admin: bool
     created_at: datetime
-    
 
     class Config:
         from_attributes = True
@@ -49,8 +48,19 @@ class BookingResponse(BaseModel):
     no_of_seats_booked: int
     status: str
     created_at: datetime
-    event: EventResponse  # Nested relationship - includes event_date
+    event: EventResponse
 
     class Config:
         from_attributes=True
+
+
+class UserDetailsResponse(BaseModel):
+    id: int
+    username: str
+    is_admin: bool
+    created_at: datetime
+    bookings: List[BookingResponse] = []
+
+    class Config:
+        from_attributes = True
 

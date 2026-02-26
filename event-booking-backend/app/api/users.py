@@ -3,8 +3,9 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from typing import List
 from app.models import models, schemas
-from app.models.schemas import UserCreate, UserResponse
+from app.models.schemas import UserCreate, UserResponse, UserDetailsResponse
 from app.core import security
+from app.api.deps import get_current_user
 
 
 router=APIRouter(prefix="/users", tags=["Users"])
@@ -43,10 +44,19 @@ def view_all_users(db: Session=Depends(get_db)):
     return users
     
 
-@router.get("/me/bookings")
-def view_my_bookings():
-    return {"User": "Current User", "Bookings": []}
+@router.get("/me", response_model=UserDetailsResponse)
+def view_user_details(user_id: int = Depends(get_current_user), db: Session = Depends(get_db)):
+    user = db.query(models.User).filter(models.User.id == user_id).first()
 
-@router.get("/{user_id}")
-def view_user(user_id: int):
-    return {"user_id": user_id}
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found!")
+
+    bookings = db.query(models.Booking).filter(models.Booking.user_id == user_id).all()
+
+    return {
+        "id": user.id,
+        "username": user.username,
+        "is_admin": user.is_admin,
+        "created_at": user.created_at,
+        "bookings": bookings
+    }
