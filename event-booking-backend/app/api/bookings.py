@@ -74,13 +74,78 @@ def book_event(booking_in: schemas.BookingCreate,
     
         
 
-@router.get("/me", response_model=List[schemas.BookingResponse])
-def view_my_bookings(user_id: int=Depends(get_current_user), db: Session=Depends(get_db)):
-    bookings=db.query(models.Booking).filter(models.Booking.user_id==user_id).all()
-    if not bookings:
-        raise HTTPException(status_code=404, detail=f"No booking found for this user!")
+@router.get("/me", response_model=dict)
+def view_my_bookings(
+    skip: int = 0,
+    limit: int = 20,
+    user_id: int = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    List current user's bookings with pagination support.
     
-    return bookings
+    Query Parameters:
+    - skip: Number of records to skip (default: 0)
+    - limit: Number of records to return (default: 20, max: 100)
+    
+    Requires authentication via JWT token.
+    Returns paginated user bookings with metadata.
+    """
+    
+    # Validate and constrain limit
+    if limit > 100:
+        limit = 100
+    if limit < 1:
+        limit = 1
+    if skip < 0:
+        skip = 0
+    
+    # Get total count of bookings for this user
+    total = db.query(models.Booking).filter(models.Booking.user_id == user_id).count()
+    
+    # If no bookings exist, return empty paginated response
+    if total == 0:
+        return {
+            "data": [],
+            "pagination": {
+                "skip": skip,
+                "limit": limit,
+                "total": 0,
+                "pages": 0,
+                "current_page": 1,
+                "has_next": False,
+                "has_previous": False
+            }
+        }
+    
+    # Calculate pagination metadata
+    pages = (total + limit - 1) // limit
+    current_page = (skip // limit) + 1
+    has_previous = skip > 0
+    has_next = (skip + limit) < total
+    
+    # Query user's bookings with pagination
+    bookings = db.query(models.Booking)\
+        .filter(models.Booking.user_id == user_id)\
+        .offset(skip)\
+        .limit(limit)\
+        .all()
+    
+    # Convert SQLAlchemy models to Pydantic schemas for proper serialization
+    booking_responses = [schemas.BookingResponse.from_orm(booking) for booking in bookings]
+    
+    return {
+        "data": booking_responses,
+        "pagination": {
+            "skip": skip,
+            "limit": limit,
+            "total": total,
+            "pages": pages,
+            "current_page": current_page,
+            "has_next": has_next,
+            "has_previous": has_previous
+        }
+    }
     
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -140,13 +205,76 @@ def cancel_booking(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.get("/", response_model=List[schemas.BookingResponse])
-def list_bookings(db: Session=Depends(get_db)):
-    bookings=db.query(models.Booking).all()
-
-    if not bookings:
-        raise HTTPException(status_code=404, detail=f"No bookings found!")
-    return bookings
+@router.get("/", response_model=dict)
+def list_bookings(
+    skip: int = 0,
+    limit: int = 20,
+    db: Session = Depends(get_db)
+):
+    """
+    List all bookings with pagination support.
+    
+    Query Parameters:
+    - skip: Number of records to skip (default: 0)
+    - limit: Number of records to return (default: 20, max: 100)
+    
+    Returns paginated bookings with metadata.
+    Note: Consider restricting this to admin-only in the future for security.
+    """
+    
+    # Validate and constrain limit
+    if limit > 100:
+        limit = 100
+    if limit < 1:
+        limit = 1
+    if skip < 0:
+        skip = 0
+    
+    # Get total count of bookings
+    total = db.query(models.Booking).count()
+    
+    # If no bookings exist, return empty paginated response
+    if total == 0:
+        return {
+            "data": [],
+            "pagination": {
+                "skip": skip,
+                "limit": limit,
+                "total": 0,
+                "pages": 0,
+                "current_page": 1,
+                "has_next": False,
+                "has_previous": False
+            }
+        }
+    
+    # Calculate pagination metadata
+    pages = (total + limit - 1) // limit
+    current_page = (skip // limit) + 1
+    has_previous = skip > 0
+    has_next = (skip + limit) < total
+    
+    # Query all bookings with pagination
+    bookings = db.query(models.Booking)\
+        .offset(skip)\
+        .limit(limit)\
+        .all()
+    
+    # Convert SQLAlchemy models to Pydantic schemas for proper serialization
+    booking_responses = [schemas.BookingResponse.from_orm(booking) for booking in bookings]
+    
+    return {
+        "data": booking_responses,
+        "pagination": {
+            "skip": skip,
+            "limit": limit,
+            "total": total,
+            "pages": pages,
+            "current_page": current_page,
+            "has_next": has_next,
+            "has_previous": has_previous
+        }
+    }
 
 
 

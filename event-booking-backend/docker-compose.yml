@@ -1,0 +1,42 @@
+version: "3.8"
+
+# Docker Compose Configuration for Event Booking Backend
+# This file defines services (like Redis) that run in Docker containers
+
+services:
+  redis:
+    # Use official Redis image (lightweight, pre-configured)
+    image: redis:7-alpine
+
+    # Container name for easy reference
+    container_name: event-booking-redis
+
+    # Port mapping: localhost:6379 → container:6379
+    # Your app connects to localhost:6379, which forwards to Redis inside container
+    ports:
+      - "6379:6379"
+
+    # Keep container running even if no activity
+    restart: always
+
+    # Health check: Verify Redis is responsive
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 0s
+
+    # Optional: Persist Redis data to disk
+    # This ensures data survives container restart
+    volumes:
+      - redis_data:/data
+
+    # Redis configuration
+    # --appendonly yes: Enable persistence (saves data to disk)
+    command: redis-server --appendonly yes
+
+# Named volume to store Redis data persistently
+volumes:
+  redis_data:
+    driver: local

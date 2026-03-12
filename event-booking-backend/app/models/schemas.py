@@ -1,6 +1,6 @@
 from pydantic import  BaseModel, Field
 from datetime import datetime
-from typing import Optional, List
+from typing import Optional, List, Generic, TypeVar
 
 #USER SCHEMAS
 class UserCreate(BaseModel):
@@ -64,3 +64,23 @@ class UserDetailsResponse(BaseModel):
     class Config:
         from_attributes = True
 
+
+# PAGINATION SCHEMAS
+class PaginationMetadata(BaseModel):
+    """Metadata about pagination for list responses"""
+    skip: int  # Number of records skipped
+    limit: int  # Number of records requested
+    total: int  # Total number of records in database
+    pages: int  # Total number of pages
+    current_page: int  # Current page number (1-indexed)
+    has_next: bool  # Whether there's a next page
+    has_previous: bool  # Whether there's a previous page
+
+
+T = TypeVar('T')  # Generic type variable for pagination
+
+
+class PaginatedResponse(BaseModel, Generic[T]):
+    """Generic paginated response wrapper for any list endpoint"""
+    data: List[T]  # Actual data items
+    pagination: PaginationMetadata  # Pagination metadata

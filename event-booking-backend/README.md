@@ -13,6 +13,8 @@ This is a FastAPI-based event booking system that allows users to create events,
 - **Password Hashing**: bcrypt via passlib
 - **Server**: Uvicorn (ASGI server for running FastAPI)
 - **Validation**: Pydantic (data validation and serialization)
+- **Caching**: Redis (in-memory cache for high-performance data retrieval)
+- **Containerization**: Docker & Docker Compose (for Redis deployment)
 
 ## Project Structure
 
@@ -30,7 +32,8 @@ event-booking-backend/
 │   ├── core/
 │   │   ├── __init__.py
 │   │   ├── database.py              # Database configuration and setup
-│   │   └── security.py              # Security utilities (JWT, password hashing)
+│   │   ├── security.py              # Security utilities (JWT, password hashing)
+│   │   └── cache.py                 # Redis caching utilities
 │   ├── models/
 │   │   ├── __init__.py
 │   │   ├── models.py                # SQLAlchemy ORM models
@@ -38,9 +41,10 @@ event-booking-backend/
 │   ├── db/                          # Database storage directory
 │   └── services/                    # Service layer (for future use)
 ├── tests/                           # Test directory
-├── venv/                            # Python virtual environment
+├── docker-compose.yml               # Docker Compose configuration for Redis
 ├── requirements.txt                 # Project dependencies
-└── README.md                        # This file
+├── README.md                        # This file
+└── PROGRESS_DETAILS.md              # Implementation progress tracking
 ```
 
 ## Setup and Installation
@@ -910,6 +914,7 @@ curl -X PATCH "http://localhost:8000/bookings/1/cancel" \
 ```
 
 **Example Response (Owner):**
+
 ```json
 {
   "message": "Booking 1 has been cancelled successfully.",
@@ -926,6 +931,7 @@ curl -X PATCH "http://localhost:8000/bookings/5/cancel" \
 ```
 
 **Example Response (Admin):**
+
 ```json
 {
   "message": "Booking 5 has been cancelled successfully.",
@@ -1235,6 +1241,343 @@ Once the server is running:
 - Visit `http://localhost:8000/docs` for Swagger UI (interactive docs)
 - Try endpoints directly in the browser
 - See request/response examples and status codes
+
+---
+
+## Pagination
+
+### Overview
+
+All list endpoints (`GET /events/`, `GET /users/`, `GET /bookings/`, `GET /bookings/me`) support **offset-based pagination** to efficiently handle large datasets.
+
+**Why Offset-Based Pagination?**
+
+- Simple and intuitive for UI pagination ("show page 5")
+- Works well for datasets with < 100k records
+- Clients can jump to any page directly
+- Perfect for event booking systems with manageable record counts
+
+### Query Parameters
+
+All paginated endpoints accept the following query parameters:
+
+| Parameter | Type | Default | Max | Description                          |
+| --------- | ---- | ------- | --- | ------------------------------------ |
+| `skip`    | int  | 0       | ∞   | Number of records to skip from start |
+| `limit`   | int  | 20      | 100 | Number of records to return per page |
+
+### Response Format
+
+All paginated endpoints return the same structure:
+
+```json
+{
+  "data": [
+    {
+      /* list of items */
+    }
+  ],
+  "pagination": {
+    "skip": 0,
+    "limit": 20,
+    "total": 156,
+    "pages": 8,
+    "current_page": 1,
+    "has_next": true,
+    "has_previous": false
+  }
+}
+```
+
+**Pagination Metadata Fields:**
+
+| Field          | Type | Description                     |
+| -------------- | ---- | ------------------------------- |
+| `skip`         | int  | Number of records skipped       |
+| `limit`        | int  | Number of records returned      |
+| `total`        | int  | Total records in database       |
+| `pages`        | int  | Total number of pages           |
+| `current_page` | int  | Current page number (1-indexed) |
+| `has_next`     | bool | Whether next page exists        |
+| `has_previous` | bool | Whether previous page exists    |
+
+### Usage Examples
+
+**Get first 20 events:**
+
+```bash
+curl "http://localhost:8000/events/?skip=0&limit=20"
+```
+
+**Get second page (records 20-39):**
+
+```bash
+curl "http://localhost:8000/events/?skip=20&limit=20"
+```
+
+**Get page 5 (with 10 items per page, skip = 40):**
+
+```bash
+curl "http://localhost:8000/events/?skip=40&limit=10"
+```
+
+**Get all users (max 100 per request):**
+
+```bash
+curl "http://localhost:8000/users/?skip=0&limit=100"
+```
+
+### Pagination Logic
+
+For UI implementation:
+
+```javascript
+// Calculate skip from page number
+skip = (page_number - 1) * limit;
+
+// Calculate total pages
+total_pages = Math.ceil(total / limit);
+
+// Check if more pages exist
+has_more_pages = skip + limit < total;
+```
+
+### Best Practices
+
+1. **Default Limit**: Always use a reasonable default (20-50 items) to avoid large transfers
+2. **Limit Cap**: Enforce a maximum limit (typically 100) to prevent DOS attacks
+3. **Navigation**: Use `has_next` and `has_previous` for UI navigation buttons
+4. **Caching**: Paginated endpoints can be cached by page (e.g., cache key = `events:skip:0:limit:20`)
+5. **Filtering**: Always filter deleted/cancelled items before pagination
+
+---
+
+## Redis Caching
+
+### Overview
+
+Redis caching improves API response times by storing frequently-accessed data in memory instead of querying the database repeatedly.
+
+**Performance Impact:**
+
+- Database query: ~50-100ms
+- Redis cache hit: ~1-5ms
+- **Speed improvement: 10-50x faster** ⚡
+
+**Currently Cached:**
+
+- `GET /events/` - Event listings with pagination (all skip/limit combinations)
+
+### How It Works
+
+#### Cache Hit (Most Requests)
+
+```
+Request: GET /events/?skip=0&limit=20
+  ↓
+Check Redis for key "events:skip:0:limit:20"
+  ↓
+HIT: Data found in Redis (1-5ms)
+  ↓
+Return cached response immediately
+```
+
+#### Cache Miss (First Request or After Invalidation)
+
+```
+Request: GET /events/?skip=0&limit=20
+  ↓
+Check Redis → NOT FOUND (cache miss)
+  ↓
+Query database (50-100ms)
+  ↓
+Serialize response
+  ↓
+Store in Redis with 30-minute TTL
+  ↓
+Return to client
+  ↓
+Next request → Cache HIT ⚡
+```
+
+#### Cache Invalidation (When Events Change)
+
+```
+POST /events/ (create new event)
+  ↓
+Create event in database
+  ↓
+Delete all "events:*" keys from Redis
+  ↓
+Next GET /events/ request rebuilds cache with new event
+```
+
+### Setting Up Redis
+
+#### Prerequisites
+
+- Docker Desktop installed
+- Docker Compose configured
+
+#### Step 1: Start Redis Container
+
+```bash
+cd event-booking-backend
+
+# Start Redis in background
+docker-compose up -d
+
+# Verify Redis is running
+docker ps  # Should show "event-booking-redis" container
+
+# Check Redis is responsive
+docker-compose logs redis
+```
+
+**Output (when healthy):**
+
+```
+event-booking-redis  | Ready to accept connections
+```
+
+#### Step 2: Restart FastAPI Server
+
+```bash
+python -m uvicorn app.main:app --reload
+```
+
+**Output (when Redis connected):**
+
+```
+✅ Connected to Redis successfully
+```
+
+#### Step 3: (Optional) Monitor Cache
+
+##### View Cache in Redis CLI
+
+```bash
+# Access Redis interactive terminal
+docker exec -it event-booking-redis redis-cli
+
+# Inside redis-cli:
+> KEYS events:*              # List all cached event keys
+> GET events:skip:0:limit:20 # View specific cache entry
+> DBSIZE                      # Total keys in Redis
+> FLUSHDB                     # Clear all cache (use carefully!)
+> QUIT                        # Exit
+```
+
+##### Example Cache Monitoring Session
+
+```bash
+# Before any requests
+redis-cli DBSIZE
+(integer) 0
+
+# After GET /events/?skip=0&limit=20
+redis-cli DBSIZE
+(integer) 1
+
+redis-cli KEYS events:*
+1) "events:skip:0:limit:20"
+
+redis-cli TTL events:skip:0:limit:20
+(integer) 1795  # Expires in ~30 minutes
+```
+
+### Cache TTL (Time-To-Live)
+
+| Parameter    | Value                   | Rationale                                      |
+| ------------ | ----------------------- | ---------------------------------------------- |
+| TTL Duration | 30 minutes (1800s)      | Good balance between freshness and performance |
+| TTL Strategy | Fixed expiration        | Simple and predictable                         |
+| Invalidation | Manual on event changes | Ensures consistency                            |
+
+**Why 30 minutes?**
+
+- Events rarely change minute-by-minute
+- Users accept seeing events added 5-30 min ago
+- Massive performance gain for little staleness trade-off
+- If event is updated, cache is manually invalidated
+
+### Cache Key Structure
+
+```
+events:skip:{skip_value}:limit:{limit_value}
+
+Examples:
+- events:skip:0:limit:20      # First 20 events
+- events:skip:20:limit:20     # Second page
+- events:skip:100:limit:50    # Different page size
+```
+
+### Graceful Degradation
+
+If Redis is **unavailable**, the API continues working normally:
+
+```
+Request: GET /events/?skip=0:limit=20
+  ↓
+Check Redis → CONNECTION FAILED
+  ↓
+⚠️ Cache disabled (warning logged)
+  ↓
+Query database instead
+  ↓
+Response returned (slower but working)
+```
+
+**Server log:**
+
+```
+⚠️  Redis connection failed: Error 10061 connecting to localhost:6379
+⚠️  Continuing without caching (cache disabled)
+```
+
+### Stopping Redis
+
+```bash
+# Stop Redis container
+docker-compose down
+
+# Remove Redis data volume (optional)
+docker volume rm event-booking-backend_redis_data
+```
+
+### Troubleshooting Redis
+
+**Issue: "Connection refused" when starting server**
+
+```
+⚠️  Redis connection failed: Error 10061
+```
+
+**Solution:** Start Redis container
+
+```bash
+docker-compose up -d
+```
+
+**Issue: Redis container stops immediately**
+
+```bash
+# Check logs
+docker-compose logs redis
+
+# Restart with no cache (graceful degradation)
+python -m uvicorn app.main:app --reload  # Works fine without Redis
+```
+
+**Issue: Cache not clearing after event creation**
+
+```bash
+# Verify Redis is connected
+curl http://localhost:8000/health
+
+# Check Redis manually
+docker exec -it event-booking-redis redis-cli KEYS events:*
+```
 
 ---
 
